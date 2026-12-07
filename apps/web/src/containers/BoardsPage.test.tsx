@@ -322,6 +322,38 @@ describe('the board', () => {
     expect(calls.some((call) => call.route === 'DELETE /api/boards/board-1/capabilities/capability-3')).toBe(true);
   });
 
+  it('lets a panel member write a capability of this board only, in a dimension of the map', async () => {
+    const { calls, user } = await open(leader, {
+      'POST /api/boards/board-1/own-capabilities': () => json({ capabilityId: 'capability-9' }, 201),
+    });
+
+    const form = screen.getByRole('form', { name: 'Nueva capacidad observable de este tablero' });
+    await user.selectOptions(within(form).getByLabelText('Dimensión'), 'Comunicación');
+    await user.type(within(form).getByLabelText('Capacidad observable'), 'Facilita retrospectivas');
+    await user.click(within(form).getByRole('button', { name: 'Agregar capacidad propia' }));
+
+    expect(calls.find((call) => call.route === 'POST /api/boards/board-1/own-capabilities')?.body).toEqual({
+      dimensionId: 'dimension-2',
+      statement: 'Facilita retrospectivas',
+    });
+  });
+
+  it('tags a capability of this board only as its own', async () => {
+    const withOwn: Board = {
+      ...board(leader),
+      capabilities: [
+        ...board(leader).capabilities,
+        { id: 'capability-9', dimensionId: 'dimension-2', statement: 'Facilita retrospectivas', difficulty: null, position: 1, own: true },
+      ],
+      placements: [...board(leader).placements, { capabilityId: 'capability-9', levelId: null, addedAt: '2026-12-07T10:00:00Z', marks: [] }],
+    };
+    await open(leader, { 'GET /api/boards/board-1': () => json(withOwn) });
+
+    const kanban = screen.getByRole('table', { name: 'Tablero' });
+    expect(within(within(kanban).getByRole('row', { name: /Facilita retrospectivas/ })).getByText('Propia')).toBeTruthy();
+    expect(within(within(kanban).getByRole('row', { name: /Identifica a quién sirve/ })).queryByText('Propia')).toBeNull();
+  });
+
   const marked = (viewer: Board['viewer'], cycle: Board['cycle'] = null): Board => ({
     ...board(viewer),
     placements: [

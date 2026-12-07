@@ -56,6 +56,7 @@ export const created = {
   enrollment: 'Persona inscrita en el programa.',
   panelMember: 'Persona asignada al panel.',
   boardCapability: 'Capacidad agregada al tablero.',
+  ownCapability: 'Capacidad propia agregada al tablero.',
   cycle: 'Ciclo creado.',
   focus: 'Foco agregado.',
   experiment: 'Experimento agregado.',
