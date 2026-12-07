@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useState, type FormEvent } from 'react';
 import {
   ApiError,
   boardApi,
@@ -145,8 +145,10 @@ export function BoardView({ boardId, onBack }: { boardId: string; onBack: () => 
       await work();
       await load();
       if (success !== undefined) notifyCreated(success);
+      return true;
     } catch (failure) {
       setError((failure instanceof ApiError && programErrors[failure.code]) || messages.requestFailed);
+      return false;
     }
   };
 
@@ -248,6 +250,7 @@ export function BoardView({ boardId, onBack }: { boardId: string; onBack: () => 
                     <td className="kanban-statement">
                       <div className="kanban-capability">
                         <span>{capability.statement}</span>
+                        {capability.own && <OwnTag />}
                         <CapabilityMarks
                           statement={capability.statement}
                           marks={marksOf.get(capability.id) ?? []}
@@ -262,7 +265,7 @@ export function BoardView({ boardId, onBack }: { boardId: string; onBack: () => 
                           prompt="¿Quitar esta capacidad del tablero?"
                           confirmLabel="Confirmar"
                           variant="quiet-danger"
-                          onConfirm={() => change(() => boardApi.remove(board.id, capability.id))}
+                          onConfirm={async () => void (await change(() => boardApi.remove(board.id, capability.id)))}
                         />
                       )}
                     </td>
@@ -304,6 +307,15 @@ export function BoardView({ boardId, onBack }: { boardId: string; onBack: () => 
       <MentoringSection board={board} onChanged={load} />
       <CloseBoard board={board} onDone={load} />
 
+      {board.viewer.canAdd && (
+        <OwnCapabilityForm
+          board={board}
+          onAdd={(dimensionId, statement) =>
+            change(() => boardApi.addOwn(board.id, dimensionId, statement), created.ownCapability)
+          }
+        />
+      )}
+
       {board.viewer.canAdd && offBoard.length > 0 && (
         <section className="panel" aria-labelledby="off-board-title">
           <h3 id="off-board-title">Capacidades del mapa que no están en el tablero</h3>
@@ -317,6 +329,7 @@ export function BoardView({ boardId, onBack }: { boardId: string; onBack: () => 
                   {items.map((capability) => (
                     <li key={capability.id} className="board-item">
                       <span>{capability.statement}</span>
+                      {capability.own && <OwnTag />}
                       <button
                         type="button"
                         className="secondary"
@@ -334,6 +347,66 @@ export function BoardView({ boardId, onBack }: { boardId: string; onBack: () => 
         </section>
       )}
     </div>
+  );
+}
+
+/** Tells a capability written for this board apart from the map's ones. */
+function OwnTag() {
+  return (
+    <span className="tag" title="Escrita por el panel solo para este tablero; no está en el mapa">
+      Propia
+    </span>
+  );
+}
+
+/**
+ * A capability of this board only (user request of 2026-12-07): the panel writes its
+ * statement and picks a dimension of the map; it enters the board like any added one.
+ */
+function OwnCapabilityForm({ board, onAdd }: { board: Board; onAdd: (dimensionId: string, statement: string) => Promise<boolean> }) {
+  const titleId = useId();
+  const [dimensionId, setDimensionId] = useState(board.dimensions[0]?.id ?? '');
+  const [statement, setStatement] = useState('');
+  const [busy, setBusy] = useState(false);
+  if (board.dimensions.length === 0) return null;
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (statement.trim() === '') return;
+    setBusy(true);
+    try {
+      if (await onAdd(dimensionId, statement.trim())) setStatement('');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="panel">
+      <h3 id={titleId}>Nueva capacidad observable de este tablero</h3>
+      <p className="muted">No está en el mapa: queda solo en este tablero, sin herramientas asociadas.</p>
+      <form className="inline-form" aria-labelledby={titleId} onSubmit={submit}>
+        <label>
+          Dimensión
+          <select value={dimensionId} onChange={(event) => setDimensionId(event.target.value)}>
+            {board.dimensions.map((dimension) => (
+              <option key={dimension.id} value={dimension.id}>
+                {dimension.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Capacidad observable
+          <textarea value={statement} maxLength={500} onChange={(event) => setStatement(event.target.value)} />
+        </label>
+        <div className="actions">
+          <button type="submit" disabled={busy || statement.trim() === ''}>
+            Agregar capacidad propia
+          </button>
+        </div>
+      </form>
+    </section>
   );
 }
 

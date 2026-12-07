@@ -298,7 +298,8 @@ export type Board = {
   };
   levels: { id: string; position: number; name: string; multiplier: number; requiresTransfer: boolean }[];
   dimensions: { id: string; name: string; kind: DimensionKind; position: number }[];
-  capabilities: { id: string; dimensionId: string; statement: string; difficulty: Difficulty | null; position: number }[];
+  /** `own`: written by the panel for this board only, outside the map's catalog. */
+  capabilities: { id: string; dimensionId: string; statement: string; difficulty: Difficulty | null; position: number; own?: boolean }[];
   placements: { capabilityId: string; levelId: string | null; addedAt: string; marks: BoardMark[] }[];
   /** The owner's proposal; `null` when the viewer may not see it (the panel, before submission). */
   selfAssessment: SelfAssessment | null;
@@ -407,6 +408,9 @@ export const boardApi = {
   board: (boardId: string) => request<Board>(`/boards/${boardId}`),
   add: (boardId: string, capabilityId: string) =>
     request<unknown>(`/boards/${boardId}/capabilities`, 'POST', { capabilityId }),
+  /** Writes a capability of this board only, in a dimension of the program map. */
+  addOwn: (boardId: string, dimensionId: string, statement: string) =>
+    request<{ capabilityId: string }>(`/boards/${boardId}/own-capabilities`, 'POST', { dimensionId, statement }),
   remove: (boardId: string, capabilityId: string) =>
     request<void>(`/boards/${boardId}/capabilities/${capabilityId}`, 'DELETE'),
   /** Puts the mark on the capability, or takes it off. */

@@ -351,6 +351,33 @@ describe('capability maps', () => {
       expect(await read(draft.mapId)).toEqual(published);
     });
 
+    it('never shows nor copies a capability of one board', async () => {
+      const draft = await completeDraft();
+      await publish(draft.mapId);
+      const published = await read(draft.mapId);
+      const insert = async (statement: string, values: unknown[]) =>
+        (await ownerPool.query<{ id: string }>(`${statement} returning id`, values)).rows[0]!.id;
+      const programId = await insert(
+        "insert into programs (organization_id, map_id, name, starts_on, ends_on) values ($1, $2, $3, '2026-11-15', '2027-05-15')",
+        [organizationA, draft.mapId, `Programa ${randomUUID()}`],
+      );
+      const person = await createSeeder(ownerPool).person(organizationA);
+      const enrollmentId = await insert(
+        "insert into enrollments (organization_id, program_id, person_id, role) values ($1, $2, $3, 'participant')",
+        [organizationA, programId, person],
+      );
+      const boardId = await insert('insert into boards (organization_id, enrollment_id) values ($1, $2)', [organizationA, enrollmentId]);
+      await insert(
+        "insert into capabilities (organization_id, dimension_id, position, statement, board_id) values ($1, $2, 99, 'Propia de un tablero', $3)",
+        [organizationA, published.dimensions[0].id, boardId],
+      );
+
+      const copy = await ok(await asDesigner('POST', `roles/${draft.roleId}/maps`, { copyFrom: draft.mapId }), 201);
+
+      expect(await read(draft.mapId)).toEqual(published);
+      expect((await read(copy.id)).dimensions[0].capabilities).toHaveLength(1);
+    });
+
     it('archives a published map, which then accepts nothing', async () => {
       const draft = await completeDraft();
       await publish(draft.mapId);

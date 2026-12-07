@@ -213,4 +213,49 @@ describe('boards', () => {
     expect(afterBaseline.json()).toEqual({ error: 'baseline_set' });
     expect(view.viewer).toMatchObject({ canAdd: true, canRemove: false });
   });
+
+  it('lets the panel add a capability of its own to the board, which no other board shows', async () => {
+    const dimensionId = (await call(sessions.leader, 'GET', `/${boardId}`)).json().dimensions[0].id;
+    const other = await seedMap(ownerPool, organizationA, 'published');
+    const otherEnrollment = (
+      await ownerPool.query<{ id: string }>(
+        "select e.id from enrollments e join persons p on p.id = e.person_id where e.program_id = $1 and e.role = 'participant' and not exists (select 1 from boards where enrollment_id = e.id)",
+        [program.programId],
+      )
+    ).rows[0]!.id;
+    const otherBoard = (
+      await ownerPool.query<{ id: string }>('insert into boards (organization_id, enrollment_id) values ($1, $2) returning id', [
+        organizationA,
+        otherEnrollment,
+      ])
+    ).rows[0]!.id;
+
+    const byOwner = await call(sessions.participant, 'POST', `/${boardId}/own-capabilities`, { dimensionId, statement: 'Propia' });
+    const byLeader = await call(sessions.programLeader, 'POST', `/${boardId}/own-capabilities`, { dimensionId, statement: 'Propia' });
+    const blank = await call(sessions.firmMentor, 'POST', `/${boardId}/own-capabilities`, { dimensionId, statement: '  ' });
+    const foreign = await call(sessions.firmMentor, 'POST', `/${boardId}/own-capabilities`, {
+      dimensionId: other.dimensionId,
+      statement: 'Propia',
+    });
+    const added = await call(sessions.firmMentor, 'POST', `/${boardId}/own-capabilities`, {
+      dimensionId,
+      statement: ' Facilita retrospectivas ',
+    });
+    const capabilityId = added.json().capabilityId;
+    const board = (await call(sessions.participant, 'GET', `/${boardId}`)).json();
+    const otherView = (await call(sessions.otherParticipant, 'GET', `/${otherBoard}`)).json();
+
+    expect([byOwner.statusCode, byLeader.statusCode, blank.statusCode, foreign.statusCode, added.statusCode]).toEqual([
+      403, 403, 400, 400, 201,
+    ]);
+    expect(foreign.json()).toEqual({ error: 'unknown_reference' });
+    expect(board.capabilities).toContainEqual(
+      expect.objectContaining({ id: capabilityId, dimensionId, statement: 'Facilita retrospectivas', own: true }),
+    );
+    expect(board.capabilities.filter((capability: { own: boolean }) => !capability.own).map((capability: { id: string }) => capability.id)).toEqual(
+      program.capabilityIds,
+    );
+    expect(board.placements).toContainEqual(expect.objectContaining({ capabilityId, levelId: null }));
+    expect(otherView.capabilities.map((capability: { id: string }) => capability.id)).toEqual(program.capabilityIds);
+  });
 });

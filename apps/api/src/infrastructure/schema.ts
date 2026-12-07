@@ -92,6 +92,8 @@ export const capabilities = pgTable('capabilities', {
   statement: text('statement').notNull(),
   difficulty: text('difficulty', { enum: ['low', 'medium', 'high'] }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  // NULL: a capability of the map. Otherwise it belongs to that board only (migration 0024).
+  boardId: uuid('board_id'),
 });
 
 export const capabilityTools = pgTable('capability_tools', {

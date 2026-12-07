@@ -1,5 +1,5 @@
 import type { Difficulty, DimensionKind, MapStatus } from '@potencializador/domain';
-import { and, asc, count, eq, inArray, max, sql } from 'drizzle-orm';
+import { and, asc, count, eq, inArray, isNull, max, sql } from 'drizzle-orm';
 import {
   bonusRules,
   capabilities,
@@ -231,7 +231,8 @@ export function createMapStore(tx: ScopedTransaction, organizationId: string) {
         })
         .from(capabilities)
         .innerJoin(dimensions, eq(dimensions.id, capabilities.dimensionId))
-        .where(eq(dimensions.mapId, mapId))
+        // A capability of one board is not part of the map (migration 0024).
+        .where(and(eq(dimensions.mapId, mapId), isNull(capabilities.boardId)))
         .orderBy(asc(capabilities.position));
       const ids = capabilityRows.map((row) => row.id);
       const toolLinks = ids.length

@@ -36,7 +36,7 @@ import {
   type BoardAccess,
   type PanelRole,
 } from '@potencializador/domain';
-import { and, asc, desc, eq, inArray, ne, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { Refusal } from '../maps/map-store.ts';
@@ -81,6 +81,7 @@ const boardParams = z.object({ boardId: id });
 const capabilityParams = z.object({ boardId: id, capabilityId: id });
 const markParams = z.object({ boardId: id, capabilityId: id, mark: z.enum(BOARD_MARKS) });
 const addInput = z.object({ capabilityId: id });
+const ownCapabilityInput = z.object({ dimensionId: id, statement: z.string().trim().min(1).max(500) });
 const selfAssessmentInput = z.object({
   levels: z
     .array(z.object({ capabilityId: id, levelId: id }))
@@ -752,10 +753,14 @@ export async function registerBoards(api: FastifyInstance, options: { database: 
             statement: capabilities.statement,
             difficulty: capabilities.difficulty,
             position: capabilities.position,
+            own: sql<boolean>`${capabilities.boardId} is not null`,
           })
           .from(capabilities)
           .innerJoin(dimensions, eq(dimensions.id, capabilities.dimensionId))
-          .where(eq(dimensions.mapId, program!.mapId))
+          // The map's capabilities and this board's own ones; never another board's (migration 0024).
+          .where(
+            and(eq(dimensions.mapId, program!.mapId), or(isNull(capabilities.boardId), eq(capabilities.boardId, row.id))),
+          )
           .orderBy(asc(dimensions.position), asc(capabilities.position));
         const markRows = await tx
           .select({ capabilityId: placementMarks.capabilityId, mark: placementMarks.mark })
@@ -889,6 +894,27 @@ export async function registerBoards(api: FastifyInstance, options: { database: 
             ...progress,
           },
         };
+      }),
+    );
+  });
+
+  // A capability written by the panel for this board only (user request of 2026-12-07).
+  api.post('/boards/:boardId/own-capabilities', async (request, reply) => {
+    const params = boardParams.safeParse(request.params);
+    const body = ownCapabilityInput.safeParse(request.body);
+    if (!params.success || !body.success) return reply.code(400).send({ error: 'invalid_request' });
+    return answer(reply, () =>
+      openBoard(request, reply, params.data.boardId, async (tx, { access, personId, row }) => {
+        if (!canAdjustSelection(personId, access, 'add')) throw new Refusal(403, { error: 'forbidden' });
+        try {
+          const created = await tx.execute<{ id: string }>(
+            sql`select app_add_board_capability(${row.id}::uuid, ${body.data.dimensionId}::uuid, ${body.data.statement}) as id`,
+          );
+          return { status: 201, body: { capabilityId: created.rows[0]!.id } };
+        } catch (error) {
+          if (postgresCode(error) === '23514') throw new Refusal(400, { error: 'unknown_reference' });
+          throw error;
+        }
       }),
     );
   });
