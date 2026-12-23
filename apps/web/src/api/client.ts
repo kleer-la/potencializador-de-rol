@@ -121,7 +121,14 @@ export const api = {
     (await request<{ members: Member[] }>(`/organizations/${organizationId}/members`)).members,
   invite: (organizationId: string, invitation: Invitation) =>
     request<Member>(`/organizations/${organizationId}/members`, 'POST', invitation),
+  accessTokens: async () => (await request<{ tokens: AccessToken[] }>('/access-tokens')).tokens,
+  /** The answer carries the token value; it is never shown again. */
+  createAccessToken: (name: string) => request<AccessToken & { token: string }>('/access-tokens', 'POST', { name }),
+  revokeAccessToken: (tokenId: string) => request<void>(`/access-tokens/${tokenId}`, 'DELETE'),
 };
+
+/** A personal access token for an MCP client such as Claude Desktop; its value is shown only when created. */
+export type AccessToken = { id: string; name: string; createdAt: string; lastUsedAt: string | null };
 
 /** Everything a person does inside one organization: roles, catalogs and maps. */
 export function organizationApi(organizationId: string) {

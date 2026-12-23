@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, type CurrentPerson, type SignInOptions } from './api/client.ts';
+import { AccessTokensPage } from './containers/AccessTokensPage.tsx';
 import { BoardsPage } from './containers/BoardsPage.tsx';
 import { OrganizationsPage } from './containers/OrganizationsPage.tsx';
 import { SignInPage } from './containers/SignInPage.tsx';
@@ -11,7 +12,7 @@ type Session =
   | { status: 'signed_out'; options: SignInOptions }
   | { status: 'signed_in'; me: CurrentPerson };
 
-type View = 'boards' | 'organizations';
+type View = 'boards' | 'organizations' | 'access';
 
 export function App() {
   const [session, setSession] = useState<Session>({ status: 'loading' });
@@ -55,7 +56,8 @@ export function App() {
   const { me } = session;
   // A participant may hold no organization role: their place is their boards, and organizations stay out of sight.
   const managesOrganizations = me.isSuperAdmin || me.memberships.length > 0;
-  const shown: View = managesOrganizations ? (view ?? 'organizations') : 'boards';
+  const shown: View =
+    view === 'access' ? 'access' : managesOrganizations ? (view ?? 'organizations') : 'boards';
   return (
     <>
       <header className="top-bar">
@@ -73,6 +75,9 @@ export function App() {
               Organizaciones
             </button>
           )}
+          <button type="button" aria-current={shown === 'access' ? 'page' : undefined} onClick={() => setView('access')}>
+            Acceso para Claude
+          </button>
         </nav>
         <span>
           <span>{me.person.name}</span>
@@ -82,7 +87,9 @@ export function App() {
           </button>
         </span>
       </header>
-      <main>{shown === 'boards' ? <BoardsPage /> : <OrganizationsPage me={me} />}</main>
+      <main>
+        {shown === 'access' ? <AccessTokensPage /> : shown === 'boards' ? <BoardsPage /> : <OrganizationsPage me={me} />}
+      </main>
     </>
   );
 }

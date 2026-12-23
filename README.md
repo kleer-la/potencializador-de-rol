@@ -189,6 +189,39 @@ which declares the acting person and organization for one transaction; a query o
 rows. A new table needs its policies in the same migration: the test suite fails if the API role
 can reach a table without Row Level Security. Tests of invariant 11 are titled `INV-11`.
 
+## Program reports in Claude Desktop
+
+A read-only MCP server at `POST /api/mcp` lets Claude Desktop read program reports. It offers
+two tools: `list_programs` and `get_program_report`. A program leader gets every participant of
+the program. Any other panel member gets only the participants whose panel they are on. Reports
+carry each participant's progress against their own baseline, the group's average percent, the
+level distributions by dimension and by observable capability, and the current cycle with its
+focuses and experiments. They never carry an absolute score (invariant 9).
+
+To connect:
+
+1. Sign in and open **Acceso para Claude**.
+2. Create a token. The page shows it only once, inside the configuration below.
+3. Paste that configuration in `claude_desktop_config.json`, then restart Claude Desktop.
+
+The configuration needs Node.js on the computer, because `mcp-remote` bridges Claude Desktop to
+the HTTP endpoint.
+
+```json
+{
+  "mcpServers": {
+    "potencializador": {
+      "command": "npx",
+      "args": ["-y", "mcp-remote", "https://<host>/api/mcp", "--header", "Authorization:${AUTH_HEADER}"],
+      "env": { "AUTH_HEADER": "Bearer pdr_..." }
+    }
+  }
+}
+```
+
+The database stores only the SHA-256 of a token (migration 0025). A token does not expire:
+revoke it on the same page. A token authenticates only `/api/mcp`, never the rest of the API.
+
 ## Develop
 
 Requires Node 22.18 or later (the API runs its TypeScript sources directly) and Docker.
