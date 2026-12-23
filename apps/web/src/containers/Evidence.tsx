@@ -2,6 +2,7 @@ import { useId, useState, type ReactNode } from 'react';
 import { ApiError, boardApi, type Board, type Evidence } from '../api/client.ts';
 import { created, decisionStateLabels, evidenceErrors, messages, proposalProblemLabels } from '../copy.ts';
 import { notifyCreated } from '../feedback.ts';
+import { DialogHostContext, FormDialog, useDialogHost } from '../components/FormDialog.tsx';
 
 type Failure = { text: string; items: string[] };
 /** Runs a change and reloads the board; `success` names a creation to announce in green. */
@@ -48,7 +49,10 @@ export function MentoringSection(props: SectionProps) {
   return props.board.hasBaseline && !props.board.viewer.isOwner ? <Mentoring {...props} /> : null;
 }
 
-/** A titled section with its own failure notice; `change` runs a write and reloads. */
+/**
+ * A titled section with its own failure notice; `change` runs a write and reloads. While one
+ * of its dialogs is open, the failure shows inside the dialog.
+ */
 function Section(props: {
   title: string;
   onChanged: () => Promise<void>;
@@ -56,6 +60,7 @@ function Section(props: {
 }) {
   const headingId = useId();
   const [failure, setFailure] = useState<Failure | null>(null);
+  const { host, pageFailure } = useDialogHost(failure && <FailureNotice failure={failure} />, () => setFailure(null));
   const change: Change = async (work, success) => {
     setFailure(null);
     try {
@@ -71,29 +76,31 @@ function Section(props: {
   return (
     <section className="panel stack" aria-labelledby={headingId}>
       <h3 id={headingId}>{props.title}</h3>
-      {failure !== null && (
-        <div role="alert" className="alert">
-          <p>{failure.text}</p>
-          {failure.items.length > 0 && (
-            <ul>
-              {failure.items.map((item) => (
-                <li key={item}>{item}</li>
-              ))}
-            </ul>
-          )}
-        </div>
-      )}
-      {props.children(change)}
+      {pageFailure}
+      <DialogHostContext value={host}>{props.children(change)}</DialogHostContext>
     </section>
   );
 }
 
-function EvidenceList({ board, onChanged }: SectionProps) {
-  const [description, setDescription] = useState('');
-  const [occurredOn, setOccurredOn] = useState(today);
-  const [link, setLink] = useState('');
-  const [showsTransfer, setShowsTransfer] = useState(false);
+function FailureNotice({ failure }: { failure: Failure }) {
+  return (
+    <div role="alert" className="alert">
+      <p>{failure.text}</p>
+      {failure.items.length > 0 && (
+        <ul>
+          {failure.items.map((item) => (
+            <li key={item}>{item}</li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
 
+/** Closes a dialog once its change worked. */
+type FormProps = { board: Board; change: Change; onDone: () => void };
+
+function EvidenceList({ board, onChanged }: SectionProps) {
   return (
     <Section title="Evidencias" onChanged={onChanged}>
       {(change) => (
@@ -124,47 +131,59 @@ function EvidenceList({ board, onChanged }: SectionProps) {
             </ul>
           )}
           {board.viewer.canRecordEvidence && (
-            <form
-              className="stack"
-              onSubmit={(event) => {
-                event.preventDefault();
-                void change(async () => {
-                  await boardApi.recordEvidence(board.id, {
-                    description,
-                    occurredOn,
-                    ...(link.trim() === '' ? {} : { link: link.trim() }),
-                    showsTransfer,
-                  });
-                  setDescription('');
-                  setLink('');
-                  setShowsTransfer(false);
-                }, created.evidence);
-              }}
-            >
-              <label>
-                Hecho
-                <textarea required maxLength={2000} value={description} onChange={(event) => setDescription(event.target.value)} />
-              </label>
-              <label>
-                Fecha del hecho
-                <input type="date" required value={occurredOn} onChange={(event) => setOccurredOn(event.target.value)} />
-              </label>
-              <label>
-                Enlace (opcional)
-                <input type="url" maxLength={2000} value={link} onChange={(event) => setLink(event.target.value)} />
-              </label>
-              <label className="checkbox-row">
-                <input type="checkbox" checked={showsTransfer} onChange={(event) => setShowsTransfer(event.target.checked)} />
-                Muestra que enseñó a otros
-              </label>
-              <div className="actions">
-                <button type="submit">Registrar evidencia</button>
-              </div>
-            </form>
+            <div className="actions">
+              <FormDialog openLabel="Nueva evidencia" title="Nueva evidencia" variant="primary">
+                {(close) => <EvidenceForm board={board} change={change} onDone={close} />}
+              </FormDialog>
+            </div>
           )}
         </>
       )}
     </Section>
+  );
+}
+
+function EvidenceForm({ board, change, onDone }: FormProps) {
+  const [description, setDescription] = useState('');
+  const [occurredOn, setOccurredOn] = useState(today);
+  const [link, setLink] = useState('');
+  const [showsTransfer, setShowsTransfer] = useState(false);
+
+  return (
+    <form
+      className="stack"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void change(async () => {
+          await boardApi.recordEvidence(board.id, {
+            description,
+            occurredOn,
+            ...(link.trim() === '' ? {} : { link: link.trim() }),
+            showsTransfer,
+          });
+        }, created.evidence).then((done) => done && onDone());
+      }}
+    >
+      <label>
+        Hecho
+        <textarea required maxLength={2000} value={description} onChange={(event) => setDescription(event.target.value)} />
+      </label>
+      <label>
+        Fecha del hecho
+        <input type="date" required value={occurredOn} onChange={(event) => setOccurredOn(event.target.value)} />
+      </label>
+      <label>
+        Enlace (opcional)
+        <input type="url" maxLength={2000} value={link} onChange={(event) => setLink(event.target.value)} />
+      </label>
+      <label className="checkbox-row">
+        <input type="checkbox" checked={showsTransfer} onChange={(event) => setShowsTransfer(event.target.checked)} />
+        Muestra que enseñó a otros
+      </label>
+      <div className="actions">
+        <button type="submit">Registrar evidencia</button>
+      </div>
+    </form>
   );
 }
 
@@ -222,20 +241,11 @@ function DecisionControls(props: { subject: string; onDecide: (approve: boolean,
 }
 
 function LevelChanges({ board, onChanged }: SectionProps) {
-  const [capabilityId, setCapabilityId] = useState('');
-  const [levelId, setLevelId] = useState('');
-  const [evidenceIds, setEvidenceIds] = useState<string[]>([]);
   const statement = new Map(board.capabilities.map((capability) => [capability.id, capability.statement]));
   const levelName = (id: string) => {
     const level = board.levels.find((candidate) => candidate.id === id);
     return level ? `${level.position} · ${level.name}` : id;
   };
-  const position = (id: string | null | undefined) => board.levels.find((level) => level.id === id)?.position;
-  const placed = board.capabilities.filter((capability) =>
-    board.placements.some((placement) => placement.capabilityId === capability.id && placement.levelId !== null),
-  );
-  const current = position(board.placements.find((placement) => placement.capabilityId === capabilityId)?.levelId);
-  const targets = current === undefined ? [] : board.levels.filter((level) => level.position > current);
 
   return (
     <Section title="Cambios de nivel" onChanged={onChanged}>
@@ -267,55 +277,11 @@ function LevelChanges({ board, onChanged }: SectionProps) {
             </ul>
           )}
           {board.viewer.canProposeChanges && (
-            <form
-              className="stack"
-              onSubmit={(event) => {
-                event.preventDefault();
-                void change(() => boardApi.proposeLevel(board.id, { capabilityId, levelId, evidenceIds }), created.levelProposal).then((done) => {
-                  if (done) setEvidenceIds([]);
-                });
-              }}
-            >
-              <h4>Proponer un cambio de nivel</h4>
-              <label>
-                Capacidad
-                <select
-                  required
-                  value={capabilityId}
-                  onChange={(event) => {
-                    setCapabilityId(event.target.value);
-                    setLevelId('');
-                  }}
-                >
-                  <option value="" disabled>
-                    Elige una capacidad
-                  </option>
-                  {placed.map((capability) => (
-                    <option key={capability.id} value={capability.id}>
-                      {capability.statement}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Nivel propuesto
-                <select required value={levelId} onChange={(event) => setLevelId(event.target.value)}>
-                  <option value="" disabled>
-                    Elige un nivel
-                  </option>
-                  {targets.map((level) => (
-                    <option key={level.id} value={level.id}>
-                      {level.position} · {level.name}
-                      {level.requiresTransfer ? ' (exige haber enseñado)' : ''}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <EvidencePicker evidence={board.evidence} chosen={evidenceIds} onChange={setEvidenceIds} />
-              <div className="actions">
-                <button type="submit">Proponer cambio</button>
-              </div>
-            </form>
+            <div className="actions">
+              <FormDialog openLabel="Proponer un cambio de nivel" title="Proponer un cambio de nivel">
+                {(close) => <LevelProposalForm board={board} change={change} onDone={close} />}
+              </FormDialog>
+            </div>
           )}
         </>
       )}
@@ -323,13 +289,72 @@ function LevelChanges({ board, onChanged }: SectionProps) {
   );
 }
 
-function Bonuses({ board, onChanged }: SectionProps) {
+function LevelProposalForm({ board, change, onDone }: FormProps) {
   const [capabilityId, setCapabilityId] = useState('');
-  const [bonusRuleId, setBonusRuleId] = useState('');
+  const [levelId, setLevelId] = useState('');
   const [evidenceIds, setEvidenceIds] = useState<string[]>([]);
+  const position = (id: string | null | undefined) => board.levels.find((level) => level.id === id)?.position;
+  const placed = board.capabilities.filter((capability) =>
+    board.placements.some((placement) => placement.capabilityId === capability.id && placement.levelId !== null),
+  );
+  const current = position(board.placements.find((placement) => placement.capabilityId === capabilityId)?.levelId);
+  const targets = current === undefined ? [] : board.levels.filter((level) => level.position > current);
+
+  return (
+    <form
+      className="stack"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void change(() => boardApi.proposeLevel(board.id, { capabilityId, levelId, evidenceIds }), created.levelProposal).then(
+          (done) => done && onDone(),
+        );
+      }}
+    >
+      <label>
+        Capacidad
+        <select
+          required
+          value={capabilityId}
+          onChange={(event) => {
+            setCapabilityId(event.target.value);
+            setLevelId('');
+          }}
+        >
+          <option value="" disabled>
+            Elige una capacidad
+          </option>
+          {placed.map((capability) => (
+            <option key={capability.id} value={capability.id}>
+              {capability.statement}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Nivel propuesto
+        <select required value={levelId} onChange={(event) => setLevelId(event.target.value)}>
+          <option value="" disabled>
+            Elige un nivel
+          </option>
+          {targets.map((level) => (
+            <option key={level.id} value={level.id}>
+              {level.position} · {level.name}
+              {level.requiresTransfer ? ' (exige haber enseñado)' : ''}
+            </option>
+          ))}
+        </select>
+      </label>
+      <EvidencePicker evidence={board.evidence} chosen={evidenceIds} onChange={setEvidenceIds} />
+      <div className="actions">
+        <button type="submit">Proponer cambio</button>
+      </div>
+    </form>
+  );
+}
+
+function Bonuses({ board, onChanged }: SectionProps) {
   const statement = new Map(board.capabilities.map((capability) => [capability.id, capability.statement]));
   const ruleName = new Map(board.bonusRules.map((rule) => [rule.id, rule.name]));
-  const onBoard = board.capabilities.filter((capability) => board.placements.some((placement) => placement.capabilityId === capability.id));
   if (board.bonusRules.length === 0) return null;
 
   return (
@@ -365,47 +390,11 @@ function Bonuses({ board, onChanged }: SectionProps) {
             </ul>
           )}
           {board.viewer.canProposeChanges && (
-            <form
-              className="stack"
-              onSubmit={(event) => {
-                event.preventDefault();
-                void change(() => boardApi.proposeBonus(board.id, { capabilityId, bonusRuleId, evidenceIds }), created.bonusProposal).then((done) => {
-                  if (done) setEvidenceIds([]);
-                });
-              }}
-            >
-              <h4>Proponer una bonificación</h4>
-              <label>
-                Capacidad
-                <select required value={capabilityId} onChange={(event) => setCapabilityId(event.target.value)}>
-                  <option value="" disabled>
-                    Elige una capacidad
-                  </option>
-                  {onBoard.map((capability) => (
-                    <option key={capability.id} value={capability.id}>
-                      {capability.statement}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Regla
-                <select required value={bonusRuleId} onChange={(event) => setBonusRuleId(event.target.value)}>
-                  <option value="" disabled>
-                    Elige una regla
-                  </option>
-                  {board.bonusRules.map((rule) => (
-                    <option key={rule.id} value={rule.id}>
-                      {rule.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <EvidencePicker evidence={board.evidence} chosen={evidenceIds} onChange={setEvidenceIds} />
-              <div className="actions">
-                <button type="submit">Proponer bonificación</button>
-              </div>
-            </form>
+            <div className="actions">
+              <FormDialog openLabel="Proponer una bonificación" title="Proponer una bonificación">
+                {(close) => <BonusProposalForm board={board} change={change} onDone={close} />}
+              </FormDialog>
+            </div>
           )}
         </>
       )}
@@ -413,12 +402,61 @@ function Bonuses({ board, onChanged }: SectionProps) {
   );
 }
 
+function BonusProposalForm({ board, change, onDone }: FormProps) {
+  const [capabilityId, setCapabilityId] = useState('');
+  const [bonusRuleId, setBonusRuleId] = useState('');
+  const [evidenceIds, setEvidenceIds] = useState<string[]>([]);
+  const onBoard = board.capabilities.filter((capability) => board.placements.some((placement) => placement.capabilityId === capability.id));
+
+  return (
+    <form
+      className="stack"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void change(() => boardApi.proposeBonus(board.id, { capabilityId, bonusRuleId, evidenceIds }), created.bonusProposal).then(
+          (done) => done && onDone(),
+        );
+      }}
+    >
+      <label>
+        Capacidad
+        <select required value={capabilityId} onChange={(event) => setCapabilityId(event.target.value)}>
+          <option value="" disabled>
+            Elige una capacidad
+          </option>
+          {onBoard.map((capability) => (
+            <option key={capability.id} value={capability.id}>
+              {capability.statement}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Regla
+        <select required value={bonusRuleId} onChange={(event) => setBonusRuleId(event.target.value)}>
+          <option value="" disabled>
+            Elige una regla
+          </option>
+          {board.bonusRules.map((rule) => (
+            <option key={rule.id} value={rule.id}>
+              {rule.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <EvidencePicker evidence={board.evidence} chosen={evidenceIds} onChange={setEvidenceIds} />
+      <div className="actions">
+        <button type="submit">Proponer bonificación</button>
+      </div>
+    </form>
+  );
+}
+
+/** The experiments of the open cycle, which a mentoring session may review. */
+const cycleExperiments = (board: Board) => board.cycle?.focuses.flatMap((focus) => focus.experiments) ?? [];
+
 function Mentoring({ board, onChanged }: SectionProps) {
-  const [heldOn, setHeldOn] = useState(today);
-  const [notes, setNotes] = useState('');
-  const [experimentIds, setExperimentIds] = useState<string[]>([]);
-  const experiments = board.cycle?.focuses.flatMap((focus) => focus.experiments) ?? [];
-  const described = new Map(experiments.map((experiment) => [experiment.id, experiment.description]));
+  const described = new Map(cycleExperiments(board).map((experiment) => [experiment.id, experiment.description]));
 
   return (
     <Section title="Mentorías" onChanged={onChanged}>
@@ -442,53 +480,64 @@ function Mentoring({ board, onChanged }: SectionProps) {
             </ul>
           )}
           {board.viewer.canRecordMentoring && (
-            <form
-              className="stack"
-              onSubmit={(event) => {
-                event.preventDefault();
-                void change(() => boardApi.recordMentoring(board.id, { heldOn, notes, experimentIds }), created.mentoring).then((done) => {
-                  if (done) {
-                    setNotes('');
-                    setExperimentIds([]);
-                  }
-                });
-              }}
-            >
-              <h4>Registrar una sesión</h4>
-              <label>
-                Fecha de la sesión
-                <input type="date" required value={heldOn} onChange={(event) => setHeldOn(event.target.value)} />
-              </label>
-              <label>
-                Notas
-                <textarea maxLength={5000} value={notes} onChange={(event) => setNotes(event.target.value)} />
-              </label>
-              {experiments.length > 0 && (
-                <fieldset>
-                  <legend>Experimentos revisados</legend>
-                  {experiments.map((experiment) => (
-                    <label key={experiment.id} className="checkbox-row">
-                      <input
-                        type="checkbox"
-                        checked={experimentIds.includes(experiment.id)}
-                        onChange={(event) =>
-                          setExperimentIds(
-                            event.target.checked ? [...experimentIds, experiment.id] : experimentIds.filter((id) => id !== experiment.id),
-                          )
-                        }
-                      />
-                      {experiment.description}
-                    </label>
-                  ))}
-                </fieldset>
-              )}
-              <div className="actions">
-                <button type="submit">Registrar mentoría</button>
-              </div>
-            </form>
+            <div className="actions">
+              <FormDialog openLabel="Registrar una sesión" title="Registrar una sesión de mentoría" variant="primary">
+                {(close) => <MentoringForm board={board} change={change} onDone={close} />}
+              </FormDialog>
+            </div>
           )}
         </>
       )}
     </Section>
+  );
+}
+
+function MentoringForm({ board, change, onDone }: FormProps) {
+  const [heldOn, setHeldOn] = useState(today);
+  const [notes, setNotes] = useState('');
+  const [experimentIds, setExperimentIds] = useState<string[]>([]);
+  const experiments = cycleExperiments(board);
+
+  return (
+    <form
+      className="stack"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void change(() => boardApi.recordMentoring(board.id, { heldOn, notes, experimentIds }), created.mentoring).then(
+          (done) => done && onDone(),
+        );
+      }}
+    >
+      <label>
+        Fecha de la sesión
+        <input type="date" required value={heldOn} onChange={(event) => setHeldOn(event.target.value)} />
+      </label>
+      <label>
+        Notas
+        <textarea maxLength={5000} value={notes} onChange={(event) => setNotes(event.target.value)} />
+      </label>
+      {experiments.length > 0 && (
+        <fieldset>
+          <legend>Experimentos revisados</legend>
+          {experiments.map((experiment) => (
+            <label key={experiment.id} className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={experimentIds.includes(experiment.id)}
+                onChange={(event) =>
+                  setExperimentIds(
+                    event.target.checked ? [...experimentIds, experiment.id] : experimentIds.filter((id) => id !== experiment.id),
+                  )
+                }
+              />
+              {experiment.description}
+            </label>
+          ))}
+        </fieldset>
+      )}
+      <div className="actions">
+        <button type="submit">Registrar mentoría</button>
+      </div>
+    </form>
   );
 }

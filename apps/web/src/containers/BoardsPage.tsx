@@ -10,6 +10,7 @@ import {
   type ProposedLevel,
 } from '../api/client.ts';
 import { ConfirmAction } from '../components/ConfirmAction.tsx';
+import { DialogHostContext, FormDialog, useDialogHost } from '../components/FormDialog.tsx';
 import { BaselineNote, CalibrationEditor, InitialLevels } from './Calibration.tsx';
 import { CycleSection } from './Cycle.tsx';
 import { ProgramReportList, ProgramReportView } from './ProgramReport.tsx';
@@ -152,6 +153,15 @@ export function BoardView({ boardId, onBack }: { boardId: string; onBack: () => 
     }
   };
 
+  const { host, pageFailure } = useDialogHost(
+    error !== null && (
+      <p role="alert" className="alert">
+        {error}
+      </p>
+    ),
+    () => setError(null),
+  );
+
   if (failed) return <p role="alert">{messages.requestFailed}</p>;
   if (board === null) return <p>{messages.loading}</p>;
 
@@ -201,11 +211,7 @@ export function BoardView({ boardId, onBack }: { boardId: string; onBack: () => 
         </div>
       )}
       {proposed !== null && <p className="muted">● nivel acordado · ○ autoevaluación</p>}
-      {error !== null && (
-        <p role="alert" className="alert">
-          {error}
-        </p>
-      )}
+      {pageFailure}
 
       <div className="panel board-scroll">
         <table className="kanban" aria-label="Tablero">
@@ -308,12 +314,14 @@ export function BoardView({ boardId, onBack }: { boardId: string; onBack: () => 
       <CloseBoard board={board} onDone={load} />
 
       {board.viewer.canAdd && (
-        <OwnCapabilityForm
-          board={board}
-          onAdd={(dimensionId, statement) =>
-            change(() => boardApi.addOwn(board.id, dimensionId, statement), created.ownCapability)
-          }
-        />
+        <DialogHostContext value={host}>
+          <OwnCapability
+            board={board}
+            onAdd={(dimensionId, statement) =>
+              change(() => boardApi.addOwn(board.id, dimensionId, statement), created.ownCapability)
+            }
+          />
+        </DialogHostContext>
       )}
 
       {board.viewer.canAdd && offBoard.length > 0 && (
@@ -362,51 +370,63 @@ function OwnTag() {
 /**
  * A capability of this board only (user request of 2026-12-07): the panel writes its
  * statement and picks a dimension of the map; it enters the board like any added one.
+ * The form opens in a dialog on request (user request of 2026-12-23).
  */
-function OwnCapabilityForm({ board, onAdd }: { board: Board; onAdd: (dimensionId: string, statement: string) => Promise<boolean> }) {
-  const titleId = useId();
+function OwnCapability({ board, onAdd }: { board: Board; onAdd: (dimensionId: string, statement: string) => Promise<boolean> }) {
+  if (board.dimensions.length === 0) return null;
+  return (
+    <div className="actions">
+      <FormDialog openLabel="Nueva capacidad propia" title="Nueva capacidad observable de este tablero">
+        {(close) => <OwnCapabilityForm board={board} onAdd={onAdd} onDone={close} />}
+      </FormDialog>
+    </div>
+  );
+}
+
+function OwnCapabilityForm(props: {
+  board: Board;
+  onAdd: (dimensionId: string, statement: string) => Promise<boolean>;
+  onDone: () => void;
+}) {
+  const { board, onAdd, onDone } = props;
   const [dimensionId, setDimensionId] = useState(board.dimensions[0]?.id ?? '');
   const [statement, setStatement] = useState('');
   const [busy, setBusy] = useState(false);
-  if (board.dimensions.length === 0) return null;
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (statement.trim() === '') return;
     setBusy(true);
     try {
-      if (await onAdd(dimensionId, statement.trim())) setStatement('');
+      if (await onAdd(dimensionId, statement.trim())) onDone();
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <section className="panel">
-      <h3 id={titleId}>Nueva capacidad observable de este tablero</h3>
+    <form className="stack" onSubmit={submit}>
       <p className="muted">No está en el mapa: queda solo en este tablero, sin herramientas asociadas.</p>
-      <form className="inline-form" aria-labelledby={titleId} onSubmit={submit}>
-        <label>
-          Dimensión
-          <select value={dimensionId} onChange={(event) => setDimensionId(event.target.value)}>
-            {board.dimensions.map((dimension) => (
-              <option key={dimension.id} value={dimension.id}>
-                {dimension.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Capacidad observable
-          <textarea value={statement} maxLength={500} onChange={(event) => setStatement(event.target.value)} />
-        </label>
-        <div className="actions">
-          <button type="submit" disabled={busy || statement.trim() === ''}>
-            Agregar capacidad propia
-          </button>
-        </div>
-      </form>
-    </section>
+      <label>
+        Dimensión
+        <select value={dimensionId} onChange={(event) => setDimensionId(event.target.value)}>
+          {board.dimensions.map((dimension) => (
+            <option key={dimension.id} value={dimension.id}>
+              {dimension.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Capacidad observable
+        <textarea value={statement} maxLength={500} onChange={(event) => setStatement(event.target.value)} />
+      </label>
+      <div className="actions">
+        <button type="submit" disabled={busy || statement.trim() === ''}>
+          Agregar capacidad propia
+        </button>
+      </div>
+    </form>
   );
 }
 

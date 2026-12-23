@@ -11,12 +11,16 @@ import {
 } from '../api/client.ts';
 import { addsFocusAboveRecommended } from '@potencializador/domain';
 import { ConfirmAction } from '../components/ConfirmAction.tsx';
+import { DialogHostContext, FormDialog, useDialogHost } from '../components/FormDialog.tsx';
 import { created, cycleErrors, cycleStateLabels, experimentResultLabels, experimentStateLabels, messages } from '../copy.ts';
 import { notifyCreated } from '../feedback.ts';
 
 type Failure = { text: string; items: string[] };
-/** Runs a change and reloads the board; `success` names a creation to announce in green. */
-type Change = (work: () => Promise<unknown>, success?: string) => Promise<void>;
+/**
+ * Runs a change and reloads the board; `success` names a creation to announce in green.
+ * Resolves `true` when it worked, so a dialog knows it can close.
+ */
+type Change = (work: () => Promise<unknown>, success?: string) => Promise<boolean>;
 
 const failureOf = (error: unknown): Failure => ({
   text: (error instanceof ApiError && cycleErrors[error.code]) || messages.requestFailed,
@@ -36,6 +40,7 @@ const levelLabel = (board: Board, levelId: string | null) => {
 export function CycleSection({ board, onChanged }: { board: Board; onChanged: () => Promise<void> }) {
   const headingId = useId();
   const [failure, setFailure] = useState<Failure | null>(null);
+  const { host, pageFailure } = useDialogHost(failure && <FailureNotice failure={failure} />, () => setFailure(null));
   if (!board.hasBaseline) return null;
   const { cycle } = board;
 
@@ -45,25 +50,28 @@ export function CycleSection({ board, onChanged }: { board: Board; onChanged: ()
       await work();
       await onChanged();
       if (success !== undefined) notifyCreated(success);
+      return true;
     } catch (error) {
       setFailure(failureOf(error));
+      return false;
     }
   };
 
   return (
     <section className="panel stack" aria-labelledby={headingId}>
       <h3 id={headingId}>Ciclo de mejora</h3>
-      {failure !== null && <FailureNotice failure={failure} />}
-      {cycle === null ? (
-        board.viewer.canPlanCycle ? (
-          <NewCycle board={board} change={change} />
+      {pageFailure}
+      <DialogHostContext value={host}>
+        {cycle === null ? (
+          <>
+            <p className="muted">Todavía no hay un ciclo abierto.</p>
+            {board.viewer.canPlanCycle && <NewCycle board={board} change={change} />}
+          </>
         ) : (
-          <p className="muted">Todavía no hay un ciclo abierto.</p>
-        )
-      ) : (
-        <CurrentCycle board={board} cycle={cycle} change={change} onFailure={setFailure} />
-      )}
-      <PastCycles board={board} change={change} />
+          <CurrentCycle board={board} cycle={cycle} change={change} onFailure={setFailure} />
+        )}
+        <PastCycles board={board} change={change} />
+      </DialogHostContext>
     </section>
   );
 }
@@ -107,6 +115,16 @@ function FailureNotice({ failure }: { failure: Failure }) {
 }
 
 function NewCycle({ board, change }: { board: Board; change: Change }) {
+  return (
+    <div className="actions">
+      <FormDialog openLabel="Nuevo ciclo" title="Nuevo ciclo" variant="primary">
+        {(close) => <NewCycleForm board={board} change={change} onDone={close} />}
+      </FormDialog>
+    </div>
+  );
+}
+
+function NewCycleForm({ board, change, onDone }: { board: Board; change: Change; onDone: () => void }) {
   const [startsOn, setStartsOn] = useState('');
   const [endsOn, setEndsOn] = useState('');
   return (
@@ -114,7 +132,7 @@ function NewCycle({ board, change }: { board: Board; change: Change }) {
       className="stack"
       onSubmit={(event) => {
         event.preventDefault();
-        void change(() => boardApi.createCycle(board.id, { startsOn, endsOn }), created.cycle);
+        void change(() => boardApi.createCycle(board.id, { startsOn, endsOn }), created.cycle).then((done) => done && onDone());
       }}
     >
       <p className="muted">Un ciclo trabaja pocas capacidades; cada una se prueba con experimentos en el trabajo real.</p>
@@ -225,30 +243,45 @@ function CurrentCycle(props: { board: Board; cycle: Cycle; change: Change; onFai
   );
 }
 
-function NewFocus({ board, cycle, change }: { board: Board; cycle: Cycle; change: Change }) {
-  const [capabilityId, setCapabilityId] = useState('');
-  const [targetLevelId, setTargetLevelId] = useState('');
+/** Placed capabilities on the board that can still rise and are not a focus yet. */
+const focusCandidates = (board: Board, cycle: Cycle) => {
   const taken = new Set(cycle.focuses.map((focus) => focus.capabilityId));
   const levelOf = new Map(board.placements.map((placement) => [placement.capabilityId, placement.levelId]));
-  const position = (levelId: string | null | undefined) => board.levels.find((level) => level.id === levelId)?.position;
-  // Placed capabilities on the board that can still rise and are not a focus yet.
-  const candidates = board.capabilities.filter((capability) => {
-    const current = position(levelOf.get(capability.id));
+  return board.capabilities.filter((capability) => {
+    const current = board.levels.find((level) => level.id === levelOf.get(capability.id))?.position;
     return current !== undefined && !taken.has(capability.id) && board.levels.some((level) => level.position > current);
   });
-  const current = position(levelOf.get(capabilityId));
+};
+
+function NewFocus({ board, cycle, change }: { board: Board; cycle: Cycle; change: Change }) {
+  if (focusCandidates(board, cycle).length === 0) return null;
+  return (
+    <div className="actions">
+      <FormDialog openLabel="Nuevo foco" title="Nuevo foco">
+        {(close) => <NewFocusForm board={board} cycle={cycle} change={change} onDone={close} />}
+      </FormDialog>
+    </div>
+  );
+}
+
+function NewFocusForm({ board, cycle, change, onDone }: { board: Board; cycle: Cycle; change: Change; onDone: () => void }) {
+  const [capabilityId, setCapabilityId] = useState('');
+  const [targetLevelId, setTargetLevelId] = useState('');
+  const levelOf = new Map(board.placements.map((placement) => [placement.capabilityId, placement.levelId]));
+  const candidates = focusCandidates(board, cycle);
+  const current = board.levels.find((level) => level.id === levelOf.get(capabilityId))?.position;
   const targets = current === undefined ? [] : board.levels.filter((level) => level.position > current);
-  if (candidates.length === 0) return null;
 
   return (
     <form
       className="stack"
       onSubmit={(event) => {
         event.preventDefault();
-        void change(() => boardApi.addFocus(board.id, cycle.id, { capabilityId, targetLevelId }), created.focus);
+        void change(() => boardApi.addFocus(board.id, cycle.id, { capabilityId, targetLevelId }), created.focus).then(
+          (done) => done && onDone(),
+        );
       }}
     >
-      <h4>Nuevo foco</h4>
       {addsFocusAboveRecommended(cycle.maxFocuses, cycle.focuses.length) && (
         <p className="warning" role="status">
           ¡Pilas con tu foco, no agreguemos más de lo que podamos atender!
@@ -298,9 +331,6 @@ function FocusCard(props: { board: Board; cycle: Cycle; focus: Focus; change: Ch
   const { board, cycle, focus, change } = props;
   const statement = board.capabilities.find((capability) => capability.id === focus.capabilityId)?.statement ?? focus.capabilityId;
   const currentLevelId = board.placements.find((placement) => placement.capabilityId === focus.capabilityId)?.levelId ?? null;
-  const [description, setDescription] = useState('');
-  const [hypothesis, setHypothesis] = useState('');
-  const [expectedResult, setExpectedResult] = useState('');
   const canPlan = board.viewer.canPlanCycle;
 
   return (
@@ -319,7 +349,7 @@ function FocusCard(props: { board: Board; cycle: Cycle; focus: Focus; change: Ch
             prompt="¿Quitar este foco y sus experimentos?"
             confirmLabel="Confirmar"
             variant="quiet-danger"
-            onConfirm={() => change(() => boardApi.removeFocus(board.id, cycle.id, focus.id))}
+            onConfirm={async () => void (await change(() => boardApi.removeFocus(board.id, cycle.id, focus.id)))}
           />
         )}
       </div>
@@ -338,36 +368,24 @@ function FocusCard(props: { board: Board; cycle: Cycle; focus: Focus; change: Ch
         </ul>
       )}
       {cycle.state !== 'closed' && canPlan && (
-        <form
-          className="stack"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void change(async () => {
-              await boardApi.addExperiment(board.id, cycle.id, focus.id, { description, hypothesis, expectedResult });
-              setDescription('');
-              setHypothesis('');
-              setExpectedResult('');
-            }, created.experiment);
-          }}
-        >
-          <label>
-            Hipótesis
-            <textarea maxLength={2000} value={hypothesis} onChange={(event) => setHypothesis(event.target.value)} />
-          </label>
-          <label>
-            Experimento
-            <input required maxLength={2000} value={description} onChange={(event) => setDescription(event.target.value)} />
-          </label>
-          <label>
-            Resultado esperado
-            <input maxLength={2000} value={expectedResult} onChange={(event) => setExpectedResult(event.target.value)} />
-          </label>
-          <div className="actions">
-            <button type="submit" className="secondary">
-              Agregar experimento
-            </button>
-          </div>
-        </form>
+        <div className="actions">
+          <FormDialog
+            openLabel="Nuevo experimento"
+            openAccessibleLabel={`Nuevo experimento para «${statement}»`}
+            title="Nuevo experimento"
+          >
+            {(close) => (
+              <ExperimentForm
+                submitLabel="Agregar experimento"
+                onSave={(text) =>
+                  change(() => boardApi.addExperiment(board.id, cycle.id, focus.id, text), created.experiment).then(
+                    (done) => done && close(),
+                  )
+                }
+              />
+            )}
+          </FormDialog>
+        </div>
       )}
     </article>
   );
@@ -410,34 +428,10 @@ function FocusTarget(props: { board: Board; cycle: Cycle; focus: Focus; change: 
 
 function ExperimentItem(props: { board: Board; cycle: Cycle; experiment: Experiment; change: Change }) {
   const { board, cycle, experiment, change } = props;
-  const [result, setResult] = useState<ExperimentResult | ''>('');
-  const [observedResult, setObservedResult] = useState('');
-  const [learnings, setLearnings] = useState('');
-  const [editing, setEditing] = useState(false);
   const active = cycle.state === 'active';
   const editable = cycle.state !== 'closed' && board.viewer.canPlanCycle && experiment.state !== 'reviewed';
+  const startable = active && board.viewer.canPlanCycle && experiment.state === 'planned';
   const reviewable = active && board.viewer.canReviewExperiments && experiment.state !== 'reviewed';
-  // A planned experiment that never ran can only be discarded.
-  const results = (Object.keys(experimentResultLabels) as ExperimentResult[]).filter(
-    (candidate) => experiment.state === 'in_progress' || candidate === 'discarded',
-  );
-
-  if (editing) {
-    return (
-      <li aria-label={experiment.description} className="experiment stack">
-        <ExperimentEdit
-          experiment={experiment}
-          onCancel={() => setEditing(false)}
-          onSave={(text) =>
-            change(async () => {
-              await boardApi.editExperiment(board.id, experiment.id, text);
-              setEditing(false);
-            })
-          }
-        />
-      </li>
-    );
-  }
 
   return (
     <li aria-label={experiment.description} className="experiment stack">
@@ -452,81 +446,105 @@ function ExperimentItem(props: { board: Board; cycle: Cycle; experiment: Experim
       {experiment.expectedResult !== '' && <div className="muted">Resultado esperado: {experiment.expectedResult}</div>}
       {experiment.observedResult !== '' && <div className="notes">Resultado: {experiment.observedResult}</div>}
       {experiment.learnings !== '' && <div className="notes">Aprendizajes: {experiment.learnings}</div>}
-      {editable && (
+      {(editable || startable || reviewable) && (
         <div className="actions">
-          <button
-            type="button"
-            className="secondary"
-            aria-label={`Editar «${experiment.description}»`}
-            onClick={() => setEditing(true)}
-          >
-            Editar
-          </button>
-        </div>
-      )}
-      {active && board.viewer.canPlanCycle && experiment.state === 'planned' && (
-        <div className="actions">
-          <button
-            type="button"
-            className="secondary"
-            aria-label={`Marcar en curso «${experiment.description}»`}
-            onClick={() => change(() => boardApi.moveExperiment(board.id, experiment.id, { state: 'in_progress' }))}
-          >
-            Marcar en curso
-          </button>
-        </div>
-      )}
-      {reviewable && (
-        <form
-          className="stack"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (result === '') return;
-            void change(() => boardApi.moveExperiment(board.id, experiment.id, { state: 'reviewed', result, observedResult, learnings }));
-          }}
-        >
-          <label>
-            Conclusión
-            <select required value={result} onChange={(event) => setResult(event.target.value as ExperimentResult)}>
-              <option value="" disabled>
-                Elige una conclusión
-              </option>
-              {results.map((candidate) => (
-                <option key={candidate} value={candidate}>
-                  {experimentResultLabels[candidate]}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Resultado (qué pasó: hechos y datos)
-            <textarea maxLength={5000} value={observedResult} onChange={(event) => setObservedResult(event.target.value)} />
-          </label>
-          <label>
-            Aprendizajes
-            <textarea maxLength={5000} value={learnings} onChange={(event) => setLearnings(event.target.value)} />
-          </label>
-          <div className="actions">
-            <button type="submit" aria-label={`Registrar revisión «${experiment.description}»`}>
-              Registrar revisión
+          {editable && (
+            <FormDialog openLabel="Editar" openAccessibleLabel={`Editar «${experiment.description}»`} title="Editar experimento">
+              {(close) => (
+                <ExperimentForm
+                  initial={experiment}
+                  submitLabel="Guardar"
+                  onSave={(text) => change(() => boardApi.editExperiment(board.id, experiment.id, text)).then((done) => done && close())}
+                />
+              )}
+            </FormDialog>
+          )}
+          {startable && (
+            <button
+              type="button"
+              className="secondary"
+              aria-label={`Marcar en curso «${experiment.description}»`}
+              onClick={() => void change(() => boardApi.moveExperiment(board.id, experiment.id, { state: 'in_progress' }))}
+            >
+              Marcar en curso
             </button>
-          </div>
-        </form>
+          )}
+          {reviewable && (
+            <FormDialog
+              openLabel="Registrar resultado"
+              openAccessibleLabel={`Registrar resultado «${experiment.description}»`}
+              title="Resultado del experimento"
+            >
+              {(close) => <ExperimentReview board={board} experiment={experiment} change={change} onDone={close} />}
+            </FormDialog>
+          )}
+        </div>
       )}
     </li>
   );
 }
 
-/** The description and expected result of an experiment, until it is reviewed. */
-function ExperimentEdit(props: {
-  experiment: Experiment;
-  onCancel: () => void;
-  onSave: (text: ExperimentText) => Promise<void>;
-}) {
-  const { experiment, onCancel, onSave } = props;
-  const [description, setDescription] = useState(experiment.description);
-  const [hypothesis, setHypothesis] = useState(experiment.hypothesis);
-  const [expectedResult, setExpectedResult] = useState(experiment.expectedResult);
+/** The panel's review of an experiment: its conclusion, what happened and what was learned. */
+function ExperimentReview(props: { board: Board; experiment: Experiment; change: Change; onDone: () => void }) {
+  const { board, experiment, change, onDone } = props;
+  const [result, setResult] = useState<ExperimentResult | ''>('');
+  const [observedResult, setObservedResult] = useState('');
+  const [learnings, setLearnings] = useState('');
+  // A planned experiment that never ran can only be discarded.
+  const results = (Object.keys(experimentResultLabels) as ExperimentResult[]).filter(
+    (candidate) => experiment.state === 'in_progress' || candidate === 'discarded',
+  );
+
+  return (
+    <form
+      className="stack"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (result === '') return;
+        void change(() =>
+          boardApi.moveExperiment(board.id, experiment.id, { state: 'reviewed', result, observedResult, learnings }),
+        ).then((done) => done && onDone());
+      }}
+    >
+      <p>
+        <strong>{experiment.description}</strong>
+      </p>
+      <label>
+        Conclusión
+        <select required value={result} onChange={(event) => setResult(event.target.value as ExperimentResult)}>
+          <option value="" disabled>
+            Elige una conclusión
+          </option>
+          {results.map((candidate) => (
+            <option key={candidate} value={candidate}>
+              {experimentResultLabels[candidate]}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Resultado (qué pasó: hechos y datos)
+        <textarea maxLength={5000} value={observedResult} onChange={(event) => setObservedResult(event.target.value)} />
+      </label>
+      <label>
+        Aprendizajes
+        <textarea maxLength={5000} value={learnings} onChange={(event) => setLearnings(event.target.value)} />
+      </label>
+      <div className="actions">
+        <button type="submit" aria-label={`Registrar revisión «${experiment.description}»`}>
+          Registrar revisión
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/** The text of an experiment, new or until it is reviewed. */
+function ExperimentForm(props: { initial?: ExperimentText; submitLabel: string; onSave: (text: ExperimentText) => Promise<unknown> }) {
+  const { initial, submitLabel, onSave } = props;
+  const [description, setDescription] = useState(initial?.description ?? '');
+  const [hypothesis, setHypothesis] = useState(initial?.hypothesis ?? '');
+  const [expectedResult, setExpectedResult] = useState(initial?.expectedResult ?? '');
 
   return (
     <form
@@ -549,10 +567,7 @@ function ExperimentEdit(props: {
         <input maxLength={2000} value={expectedResult} onChange={(event) => setExpectedResult(event.target.value)} />
       </label>
       <div className="actions">
-        <button type="submit">Guardar</button>
-        <button type="button" className="secondary" onClick={onCancel}>
-          Cancelar
-        </button>
+        <button type="submit">{submitLabel}</button>
       </div>
     </form>
   );

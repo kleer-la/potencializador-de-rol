@@ -908,3 +908,37 @@ textarea:user-invalid {
 .report-capabilities .report-improved > td {
   background: color-mix(in srgb, var(--success) 12%, transparent);
 }
+
+/* A form opened on request over the board; the page underneath only shows what is recorded. */
+.dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  display: grid;
+  place-items: center;
+  padding: var(--space-4);
+  background: rgba(29, 35, 39, 0.45);
+}
+
+.dialog {
+  width: min(560px, 100%);
+  max-height: calc(100vh - 2 * var(--space-4));
+  overflow-y: auto;
+  padding: var(--space-5);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-m);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-1);
+  text-align: left;
+}
+
+.dialog-header {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  justify-content: space-between;
+}
+
+.dialog-header h3 {
+  margin: 0;
+}
