@@ -88,8 +88,9 @@ export function registerMcp(api: FastifyInstance, options: { database: Database;
     if (origin !== undefined && origin !== options.publicUrl.origin) {
       return reply.code(403).send({ error: 'forbidden_origin' });
     }
-    const header = request.headers.authorization ?? '';
-    const token = header.startsWith('Bearer ') ? header.slice('Bearer '.length).trim() : '';
+    // The scheme name is case-insensitive (RFC 7235).
+    const [scheme, credentials] = (request.headers.authorization ?? '').trim().split(/\s+/, 2);
+    const token = scheme?.toLowerCase() === 'bearer' ? (credentials ?? '') : '';
     let personId: string | null = null;
     try {
       personId = token === '' ? null : await tokens.findPerson(token);

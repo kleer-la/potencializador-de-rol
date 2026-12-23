@@ -171,6 +171,23 @@ describe('MCP program reports', () => {
         headers: { authorization: `Bearer ${tokens.programLeader}` },
       });
       expect(api.statusCode).toBe(401);
+      const created = await app.inject({
+        method: 'POST',
+        url: '/api/access-tokens',
+        headers: { authorization: `Bearer ${tokens.programLeader}` },
+        payload: { name: 'Otro' },
+      });
+      expect(created.statusCode).toBe(401);
+    });
+
+    it('S6 accepts the Bearer scheme in any case', async () => {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/mcp',
+        headers: { authorization: `bearer ${tokens.programLeader}` },
+        payload: { jsonrpc: '2.0', id: 1, method: 'ping' },
+      });
+      expect(response.statusCode).toBe(200);
     });
 
     it('S4 stops a revoked token', async () => {
