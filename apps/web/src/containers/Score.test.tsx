@@ -227,7 +227,8 @@ describe('closing and recalibration', () => {
     render(<BoardView boardId="board-1" onBack={() => {}} />);
     await screen.findByRole('heading', { name: 'Tablero de Ana Gómez' });
 
-    const facts = screen.getByRole('region', { name: 'Evidencias' });
+    await user.click(within(screen.getByRole('region', { name: 'Evidencias' })).getByRole('button', { name: 'Nueva evidencia' }));
+    const facts = screen.getByRole('dialog', { name: 'Nueva evidencia' });
     await user.type(within(facts).getByLabelText('Hecho'), 'Algo pasó');
     await user.click(within(facts).getByRole('button', { name: 'Registrar evidencia' }));
     await within(screen.getByRole('region', { name: 'Recalibración' })).findByRole('radiogroup', { name: 'Comunica por escrito' });

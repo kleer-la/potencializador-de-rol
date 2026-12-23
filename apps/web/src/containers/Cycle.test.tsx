@@ -144,9 +144,12 @@ describe('cycle', () => {
       'POST /api/boards/board-1/cycles': () => json({ cycleId: 'cycle-1' }, 201),
     });
 
-    await user.type(within(section()).getByLabelText('Inicio'), '2026-12-01');
-    await user.type(within(section()).getByLabelText('Fin'), '2027-02-28');
-    await user.click(within(section()).getByRole('button', { name: 'Crear ciclo' }));
+    expect(within(section()).queryByLabelText('Inicio')).toBeNull();
+    await user.click(within(section()).getByRole('button', { name: 'Nuevo ciclo' }));
+    const dialog = screen.getByRole('dialog', { name: 'Nuevo ciclo' });
+    await user.type(within(dialog).getByLabelText('Inicio'), '2026-12-01');
+    await user.type(within(dialog).getByLabelText('Fin'), '2027-02-28');
+    await user.click(within(dialog).getByRole('button', { name: 'Crear ciclo' }));
 
     expect(calls.find((call) => call.route === 'POST /api/boards/board-1/cycles')?.body).toEqual({
       startsOn: '2026-12-01',
@@ -166,30 +169,39 @@ describe('cycle', () => {
     expect(within(section()).queryByText(WARNING)).toBeNull();
     const focus = within(section()).getByRole('article', { name: 'Identifica a quién sirve el producto' });
     expect(within(focus).getByText('Nivel actual: 1 · Principiante · Objetivo: 2 · Practicante')).toBeTruthy();
+    // The page only shows what is recorded: each form opens on request.
+    expect(within(section()).queryByLabelText('Capacidad')).toBeNull();
+    expect(within(section()).queryAllByRole('textbox')).toHaveLength(0);
 
-    await user.selectOptions(within(section()).getByLabelText('Capacidad'), 'capability-2');
-    const target = within(section()).getByLabelText('Nivel objetivo');
+    await user.click(within(section()).getByRole('button', { name: 'Nuevo foco' }));
+    const newFocus = screen.getByRole('dialog', { name: 'Nuevo foco' });
+    await user.selectOptions(within(newFocus).getByLabelText('Capacidad'), 'capability-2');
+    const target = within(newFocus).getByLabelText('Nivel objetivo');
     expect(within(target).queryByRole('option', { name: '0 · No sabe' })).toBeNull();
     await user.selectOptions(target, 'level-1');
-    await user.click(within(section()).getByRole('button', { name: 'Agregar foco' }));
+    await user.click(within(newFocus).getByRole('button', { name: 'Agregar foco' }));
     expect(calls.find((call) => call.route.endsWith('/focuses'))?.body).toEqual({
       capabilityId: 'capability-2',
       targetLevelId: 'level-1',
     });
     expect(await screen.findByText('Foco agregado.')).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
 
-    const fields = within(focus).getAllByRole('textbox').map((field) => field.closest('label')?.firstChild?.textContent);
+    await user.click(within(focus).getByRole('button', { name: 'Nuevo experimento para «Identifica a quién sirve el producto»' }));
+    const newExperiment = screen.getByRole('dialog', { name: 'Nuevo experimento' });
+    const fields = within(newExperiment).getAllByRole('textbox').map((field) => field.closest('label')?.firstChild?.textContent);
     expect(fields).toEqual(['Hipótesis', 'Experimento', 'Resultado esperado']);
-    await user.type(within(focus).getByLabelText('Experimento'), 'Entrevistar a tres usuarios');
-    await user.type(within(focus).getByLabelText('Hipótesis'), 'Si escucho a usuarios reales, el mapa cambia');
-    await user.type(within(focus).getByLabelText('Resultado esperado'), 'Un mapa de usuarios validado');
-    await user.click(within(focus).getByRole('button', { name: 'Agregar experimento' }));
+    await user.type(within(newExperiment).getByLabelText('Experimento'), 'Entrevistar a tres usuarios');
+    await user.type(within(newExperiment).getByLabelText('Hipótesis'), 'Si escucho a usuarios reales, el mapa cambia');
+    await user.type(within(newExperiment).getByLabelText('Resultado esperado'), 'Un mapa de usuarios validado');
+    await user.click(within(newExperiment).getByRole('button', { name: 'Agregar experimento' }));
     expect(calls.find((call) => call.route.endsWith('/experiments'))?.body).toEqual({
       description: 'Entrevistar a tres usuarios',
       hypothesis: 'Si escucho a usuarios reales, el mapa cambia',
       expectedResult: 'Un mapa de usuarios validado',
     });
     expect(await screen.findByText('Experimento agregado.')).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
     expect(within(section()).queryByRole('button', { name: 'Iniciar ciclo' })).toBeNull();
   });
 
@@ -199,7 +211,8 @@ describe('cycle', () => {
     });
 
     expect(within(section()).getByText('Focos: 1 · recomendados: 1')).toBeTruthy();
-    const form = within(section()).getByRole('heading', { name: 'Nuevo foco' }).closest('form')!;
+    await user.click(within(section()).getByRole('button', { name: 'Nuevo foco' }));
+    const form = screen.getByRole('dialog', { name: 'Nuevo foco' });
     expect(within(form).getByText(WARNING)).toBeTruthy();
     await user.selectOptions(within(form).getByLabelText('Capacidad'), 'capability-2');
     await user.selectOptions(within(form).getByLabelText('Nivel objetivo'), 'level-1');
@@ -216,14 +229,23 @@ describe('cycle', () => {
       'POST /api/boards/board-1/cycles/cycle-1/focuses/focus-1/experiments': () => json({ experimentId: 'experiment-1' }, 201),
     });
 
-    await user.selectOptions(within(section()).getByLabelText('Capacidad'), 'capability-2');
-    await user.selectOptions(within(section()).getByLabelText('Nivel objetivo'), 'level-1');
-    await user.click(within(section()).getByRole('button', { name: 'Agregar foco' }));
-    expect(await within(section()).findByText('Esa capacidad ya es un foco de este ciclo.')).toBeTruthy();
+    await user.click(within(section()).getByRole('button', { name: 'Nuevo foco' }));
+    const newFocus = screen.getByRole('dialog', { name: 'Nuevo foco' });
+    await user.selectOptions(within(newFocus).getByLabelText('Capacidad'), 'capability-2');
+    await user.selectOptions(within(newFocus).getByLabelText('Nivel objetivo'), 'level-1');
+    await user.click(within(newFocus).getByRole('button', { name: 'Agregar foco' }));
+    // A refusal keeps the dialog open, with the reason inside it and nowhere else.
+    expect(within(await within(newFocus).findByRole('alert')).getByText('Esa capacidad ya es un foco de este ciclo.')).toBeTruthy();
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
 
     const focus = within(section()).getByRole('article', { name: 'Identifica a quién sirve el producto' });
-    await user.type(within(focus).getByLabelText('Experimento'), 'Entrevistar a tres usuarios');
-    await user.click(within(focus).getByRole('button', { name: 'Agregar experimento' }));
+    await user.click(within(focus).getByRole('button', { name: 'Nuevo experimento para «Identifica a quién sirve el producto»' }));
+    const newExperiment = screen.getByRole('dialog', { name: 'Nuevo experimento' });
+    await user.type(within(newExperiment).getByLabelText('Experimento'), 'Entrevistar a tres usuarios');
+    await user.click(within(newExperiment).getByRole('button', { name: 'Agregar experimento' }));
     await screen.findByRole('heading', { name: 'Tablero de Ana Gómez' });
     expect(calls.filter((call) => call.route === 'GET /api/boards/board-1')).toHaveLength(2);
   });
@@ -254,7 +276,8 @@ describe('cycle', () => {
       'DELETE /api/boards/board-1/cycles/cycle-1/focuses/focus-2': () => new Response(null, { status: 204 }),
     });
 
-    const form = within(section()).getByRole('heading', { name: 'Nuevo foco' }).closest('form')!;
+    await user.click(within(section()).getByRole('button', { name: 'Nuevo foco' }));
+    const form = screen.getByRole('dialog', { name: 'Nuevo foco' });
     await user.selectOptions(within(form).getByLabelText('Capacidad'), 'capability-2');
     await user.selectOptions(within(form).getByLabelText('Nivel objetivo'), 'level-1');
     await user.click(within(form).getByRole('button', { name: 'Agregar foco' }));
@@ -367,7 +390,7 @@ describe('cycle', () => {
     expect(within(section()).queryByRole('button', { name: /Quitar foco/ })).toBeNull();
     await user.click(within(section()).getByRole('button', { name: 'Marcar en curso «Revisar métricas de uso»' }));
     expect(calls.find((call) => call.route.startsWith('PATCH'))?.body).toEqual({ state: 'in_progress' });
-    expect(within(section()).queryByRole('button', { name: /Registrar revisión/ })).toBeNull();
+    expect(within(section()).queryByRole('button', { name: /Registrar resultado/ })).toBeNull();
   });
 
   it('lets a panel member review an experiment with its result and learnings', async () => {
@@ -375,7 +398,11 @@ describe('cycle', () => {
       'PATCH /api/boards/board-1/experiments/experiment-1': () => json({ state: 'reviewed' }),
     });
 
-    const experiment = within(section()).getByRole('listitem', { name: 'Entrevistar a tres usuarios' });
+    const item = within(section()).getByRole('listitem', { name: 'Entrevistar a tres usuarios' });
+    expect(within(item).queryByLabelText('Conclusión')).toBeNull();
+    await user.click(within(item).getByRole('button', { name: 'Registrar resultado «Entrevistar a tres usuarios»' }));
+    const experiment = screen.getByRole('dialog', { name: 'Resultado del experimento' });
+    expect(within(experiment).getByText('Entrevistar a tres usuarios')).toBeTruthy();
     await user.selectOptions(within(experiment).getByLabelText('Conclusión'), 'consolidated');
     await user.type(within(experiment).getByLabelText(/^Resultado/), 'Dos usuarios pidieron exportar');
     await user.type(within(experiment).getByLabelText('Aprendizajes'), 'Escuchar antes de proponer');

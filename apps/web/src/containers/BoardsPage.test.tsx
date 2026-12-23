@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Board } from '../api/client.ts';
@@ -327,7 +327,9 @@ describe('the board', () => {
       'POST /api/boards/board-1/own-capabilities': () => json({ capabilityId: 'capability-9' }, 201),
     });
 
-    const form = screen.getByRole('form', { name: 'Nueva capacidad observable de este tablero' });
+    expect(screen.queryByLabelText('Capacidad observable')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Nueva capacidad propia' }));
+    const form = screen.getByRole('dialog', { name: 'Nueva capacidad observable de este tablero' });
     await user.selectOptions(within(form).getByLabelText('Dimensión'), 'Comunicación');
     await user.type(within(form).getByLabelText('Capacidad observable'), 'Facilita retrospectivas');
     await user.click(within(form).getByRole('button', { name: 'Agregar capacidad propia' }));
@@ -336,6 +338,7 @@ describe('the board', () => {
       dimensionId: 'dimension-2',
       statement: 'Facilita retrospectivas',
     });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
   it('tags a capability of this board only as its own', async () => {

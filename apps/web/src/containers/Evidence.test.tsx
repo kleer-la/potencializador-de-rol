@@ -208,12 +208,15 @@ describe('evidence', () => {
     const facts = region('Evidencias');
     expect(within(facts).getByRole('link', { name: 'https://example.test/acta' })).toBeTruthy();
     expect(within(facts).getByText('Enseñó a otros')).toBeTruthy();
-    await user.type(within(facts).getByLabelText('Hecho'), 'Presentó el roadmap al comité');
-    await user.clear(within(facts).getByLabelText('Fecha del hecho'));
-    await user.type(within(facts).getByLabelText('Fecha del hecho'), '2026-12-15');
-    await user.type(within(facts).getByLabelText('Enlace (opcional)'), 'https://example.test/roadmap');
-    await user.click(within(facts).getByRole('checkbox', { name: 'Muestra que enseñó a otros' }));
-    await user.click(within(facts).getByRole('button', { name: 'Registrar evidencia' }));
+    expect(within(facts).queryByLabelText('Hecho')).toBeNull();
+    await user.click(within(facts).getByRole('button', { name: 'Nueva evidencia' }));
+    const form = screen.getByRole('dialog', { name: 'Nueva evidencia' });
+    await user.type(within(form).getByLabelText('Hecho'), 'Presentó el roadmap al comité');
+    await user.clear(within(form).getByLabelText('Fecha del hecho'));
+    await user.type(within(form).getByLabelText('Fecha del hecho'), '2026-12-15');
+    await user.type(within(form).getByLabelText('Enlace (opcional)'), 'https://example.test/roadmap');
+    await user.click(within(form).getByRole('checkbox', { name: 'Muestra que enseñó a otros' }));
+    await user.click(within(form).getByRole('button', { name: 'Registrar evidencia' }));
 
     expect(calls.find((call) => call.route.endsWith('/evidence'))?.body).toEqual({
       description: 'Presentó el roadmap al comité',
@@ -222,6 +225,7 @@ describe('evidence', () => {
       showsTransfer: true,
     });
     expect(await screen.findByText('Evidencia registrada.')).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 });
 
@@ -234,19 +238,21 @@ describe('level changes', () => {
     const changes = region('Cambios de nivel');
     expect(within(changes).getByText(/Identifica a quién sirve el producto → 1 · Principiante/)).toBeTruthy();
     expect(within(changes).queryByRole('button', { name: /Aprobar/ })).toBeNull();
-    await user.selectOptions(within(changes).getByLabelText('Capacidad'), 'capability-1');
-    const target = within(changes).getByLabelText('Nivel propuesto');
+    await user.click(within(changes).getByRole('button', { name: 'Proponer un cambio de nivel' }));
+    const form = screen.getByRole('dialog', { name: 'Proponer un cambio de nivel' });
+    await user.selectOptions(within(form).getByLabelText('Capacidad'), 'capability-1');
+    const target = within(form).getByLabelText('Nivel propuesto');
     expect(within(target).queryByRole('option', { name: '0 · No sabe' })).toBeNull();
     await user.selectOptions(target, 'level-2');
-    await user.click(within(changes).getByRole('checkbox', { name: 'Facilitó la revisión con datos' }));
-    await user.click(within(changes).getByRole('button', { name: 'Proponer cambio' }));
+    await user.click(within(form).getByRole('checkbox', { name: 'Facilitó la revisión con datos' }));
+    await user.click(within(form).getByRole('button', { name: 'Proponer cambio' }));
 
     expect(calls.find((call) => call.route.endsWith('/level-proposals'))?.body).toEqual({
       capabilityId: 'capability-1',
       levelId: 'level-2',
       evidenceIds: ['evidence-1'],
     });
-    expect(await within(changes).findByText('Ese nivel exige una evidencia de haber enseñado a otros.')).toBeTruthy();
+    expect(await within(form).findByText('Ese nivel exige una evidencia de haber enseñado a otros.')).toBeTruthy();
     expect(screen.queryByText('Propuesta de cambio de nivel enviada.')).toBeNull();
   });
 
@@ -256,7 +262,7 @@ describe('level changes', () => {
     });
 
     const changes = region('Cambios de nivel');
-    expect(within(changes).queryByRole('button', { name: 'Proponer cambio' })).toBeNull();
+    expect(within(changes).queryByRole('button', { name: 'Proponer un cambio de nivel' })).toBeNull();
     const subject = '«Identifica a quién sirve el producto → 1 · Principiante»';
     await user.type(within(changes).getByLabelText(`Nota de la decisión sobre ${subject}`), 'Consolidado en dos sprints');
     await user.click(within(changes).getByRole('button', { name: `Aprobar ${subject}` }));
@@ -273,10 +279,12 @@ describe('bonuses and mentoring', () => {
 
     const bonuses = region('Bonificaciones');
     expect(within(bonuses).getByText(/Uso de IA \(\+1\): Usó IA y la transfirió/)).toBeTruthy();
-    await user.selectOptions(within(bonuses).getByLabelText('Capacidad'), 'capability-1');
-    await user.selectOptions(within(bonuses).getByLabelText('Regla'), 'rule-1');
-    await user.click(within(bonuses).getByRole('checkbox', { name: 'Enseñó la técnica a dos colegas' }));
-    await user.click(within(bonuses).getByRole('button', { name: 'Proponer bonificación' }));
+    await user.click(within(bonuses).getByRole('button', { name: 'Proponer una bonificación' }));
+    const form = screen.getByRole('dialog', { name: 'Proponer una bonificación' });
+    await user.selectOptions(within(form).getByLabelText('Capacidad'), 'capability-1');
+    await user.selectOptions(within(form).getByLabelText('Regla'), 'rule-1');
+    await user.click(within(form).getByRole('checkbox', { name: 'Enseñó la técnica a dos colegas' }));
+    await user.click(within(form).getByRole('button', { name: 'Proponer bonificación' }));
 
     expect(calls.find((call) => call.route.endsWith('/bonuses'))?.body).toEqual({
       capabilityId: 'capability-1',
@@ -290,7 +298,8 @@ describe('bonuses and mentoring', () => {
       'POST /api/boards/board-1/mentoring-sessions': () => json({ mentoringSessionId: 'session-1' }, 201),
     });
 
-    const mentoring = region('Mentorías');
+    await user.click(within(region('Mentorías')).getByRole('button', { name: 'Registrar una sesión' }));
+    const mentoring = screen.getByRole('dialog', { name: 'Registrar una sesión de mentoría' });
     await user.clear(within(mentoring).getByLabelText('Fecha de la sesión'));
     await user.type(within(mentoring).getByLabelText('Fecha de la sesión'), '2027-01-15');
     await user.type(within(mentoring).getByLabelText('Notas'), 'Revisamos el avance');
